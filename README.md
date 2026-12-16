@@ -111,8 +111,6 @@ Nyx can require a key before it works, which is handy if you share builds with f
 - Run `keygen.bat` again to make keys: name, duration (`7d`, `1y`, `lifetime`...) and an optional HWID lock.
 - **Never commit `keygen/keys/`**. The included `.gitignore` already excludes it.
 
-> Note: because the source is public, anyone can build their own copy without the check. The key system only protects the jars **you** hand out.
-
 ## 📁 Files
 
 | Path | Contents |
