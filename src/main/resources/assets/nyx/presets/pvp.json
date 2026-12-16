@@ -1,0 +1,41 @@
+{
+  "preset": {
+    "description": "Combat HUD: keystrokes, target card, armor, effects and hit effects",
+    "exclusive": true
+  },
+  "modules": {
+    "HUD": {
+      "enabled": true
+    },
+    "Keystrokes": {
+      "enabled": true
+    },
+    "TargetHUD": {
+      "enabled": true
+    },
+    "ArmorHUD": {
+      "enabled": true
+    },
+    "PotionHUD": {
+      "enabled": true
+    },
+    "HitSparks": {
+      "enabled": true
+    },
+    "Hitmarker": {
+      "enabled": true
+    },
+    "DamageNumbers": {
+      "enabled": true
+    },
+    "Crosshair": {
+      "enabled": true
+    },
+    "TargetESP": {
+      "enabled": true
+    },
+    "Notifications": {
+      "enabled": true
+    }
+  }
+}

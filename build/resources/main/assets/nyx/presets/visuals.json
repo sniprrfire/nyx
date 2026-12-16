@@ -1,0 +1,53 @@
+{
+  "preset": {
+    "description": "Everything pretty: particles, trails, slashes, orbs, bubbles",
+    "exclusive": true
+  },
+  "modules": {
+    "HUD": {
+      "enabled": true
+    },
+    "Notifications": {
+      "enabled": true
+    },
+    "HitSparks": {
+      "enabled": true
+    },
+    "GlowOrbs": {
+      "enabled": true
+    },
+    "SlashTrails": {
+      "enabled": true
+    },
+    "ChatBubbles": {
+      "enabled": true
+    },
+    "JumpCircles": {
+      "enabled": true
+    },
+    "Trails": {
+      "enabled": true
+    },
+    "KillEffects": {
+      "enabled": true
+    },
+    "WorldParticles": {
+      "enabled": true
+    },
+    "TargetESP": {
+      "enabled": true
+    },
+    "Hitmarker": {
+      "enabled": true
+    },
+    "Cape": {
+      "enabled": true
+    },
+    "Cosmetics": {
+      "enabled": true
+    },
+    "PotionHUD": {
+      "enabled": true
+    }
+  }
+}

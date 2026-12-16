@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "nyx",
+  "version": "${version}",
+  "name": "Nyx Client",
+  "description": "Lightweight utility client with a ClickGUI (Right Shift).",
+  "authors": ["you"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.nyx.Nyx"]
+  },
+  "mixins": ["nyx.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.18.0",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

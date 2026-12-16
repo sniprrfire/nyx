@@ -1,0 +1,6 @@
+-d
+/tmp/out
+-proc:none
+-Xmaxerrs
+100000
+@/tmp/files.txt
