@@ -184,6 +184,8 @@ public class ModuleManager {
         register(new PlayerList());
         register(new AutoFarm());
         register(new BlockEntityDebug());
+        register(new ActivityFinder());
+        register(new SoundFinder());
         register(new HitSparks());
         register(new GlowOrbs());
         register(new ChatBubbles());

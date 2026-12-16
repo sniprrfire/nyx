@@ -4,17 +4,23 @@ import dev.nyx.module.Category;
 import dev.nyx.module.Module;
 import dev.nyx.setting.BooleanSetting;
 import dev.nyx.setting.ColorSetting;
+import dev.nyx.setting.ModeSetting;
 import dev.nyx.setting.NumberSetting;
 import dev.nyx.util.ChatUtil;
+import dev.nyx.util.ChunkDraw;
 import dev.nyx.util.ColorUtil;
 import dev.nyx.util.FinderLog;
 import dev.nyx.util.Projection;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import net.minecraft.block.AbstractFurnaceBlock;
+import net.minecraft.block.AnvilBlock;
+import net.minecraft.block.BedBlock;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.ShulkerBoxBlock;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.state.property.Properties;
 import net.minecraft.util.math.BlockPos;
@@ -30,60 +36,98 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * "Sus chunk" finder in the style of DonutSMP base-hunting clients.
- * Scores every loaded chunk by traces players leave underground:
+ * "Sus chunk" finder, reworked so normal caving doesn't flag everything.
+ * A chunk needs real base evidence, scored by signal type:
  * <ul>
- *   <li><b>Rotated deepslate</b> – generated deepslate always stands on the Y axis; placed deepslate is often sideways.</li>
- *   <li><b>Underground light</b> – torches, lanterns, froglights... deep below the surface.</li>
+ *   <li><b>Base blocks</b> (never natural): shulkers, ender chests, beacons, anchors, enchanting tables, lodestones - strong</li>
+ *   <li><b>Storage / crafting underground</b>: chests, barrels, hoppers, furnaces, crafting tables, beds, anvils</li>
+ *   <li><b>Redstone underground</b>: pistons, observers, repeaters, comparators, droppers</li>
+ *   <li><b>Light clusters</b>: only counts when a chunk has MANY lights (a mining trail of a few torches is ignored)</li>
+ *   <li><b>Rotated deepslate</b>: only counts from 3 blocks up (single odd blocks are ignored)</li>
  * </ul>
- * Strongholds and ancient cities can add a few lights, so tune Min Score to your server.
+ * Chunks with natural structures (strongholds, dungeons, ancient cities, trial chambers, monuments, mineshafts)
+ * ignore storage, lights and redstone, since those structures generate them. By default a chunk also needs
+ * two different signal types, or a base block, before it's flagged.
  */
 public class ChunkFinder extends Module {
-    private final BooleanSetting rotated = add(new BooleanSetting("Rotated Deepslate", "Sideways deepslate (placed by players)", true));
-    private final NumberSetting rotatedWeight = add(new NumberSetting("Rotated Weight", "Score per rotated block", 1, 1, 5, 1)).visibleWhen(rotated::isOn);
-    private final BooleanSetting lights = add(new BooleanSetting("Underground Light", "Torches, lanterns, froglights... below Max Y", true));
-    private final NumberSetting lightMaxY = add(new NumberSetting("Light Max Y", "Only count lights at or below this Y", 30, -64, 120, 1)).visibleWhen(lights::isOn);
-    private final NumberSetting lightWeight = add(new NumberSetting("Light Weight", "Score per light", 2, 1, 5, 1)).visibleWhen(lights::isOn);
-    private final NumberSetting minScore = add(new NumberSetting("Min Score", "Score needed to flag a chunk", 4, 1, 50, 1));
+    private enum Sig { BASE, STORAGE, REDSTONE, LIGHT, ROTATED }
 
-    private final BooleanSetting showBlocks = add(new BooleanSetting("Show Blocks", "Box every indicator block", true));
+    private final ModeSetting sensitivity = add(new ModeSetting("Sensitivity", "Low = only obvious bases, High = more hits", "Medium", "Low", "Medium", "High", "Custom"));
+    private final NumberSetting minScore = add(new NumberSetting("Min Score", "", 12, 3, 80, 1)).visibleWhen(() -> sensitivity.is("Custom"));
+    private final BooleanSetting requireTwo = add(new BooleanSetting("Need 2 Signals", "Flag only with two different kinds of evidence (or a base block)", true));
+    private final BooleanSetting ignoreStructures = add(new BooleanSetting("Ignore Structures", "Strongholds, dungeons, ancient cities, trial chambers, monuments, mineshafts", true));
+    private final NumberSetting maxY = add(new NumberSetting("Underground Y", "Storage / lights / redstone only count at or below this Y", 40, -64, 120, 1));
+
+    private final BooleanSetting sigBase = add(new BooleanSetting("Base Blocks", "Shulkers, ender chests, beacons, anchors, enchanting tables...", true));
+    private final BooleanSetting sigStorage = add(new BooleanSetting("Storage & Crafting", "Chests, barrels, hoppers, furnaces, crafting tables, beds, anvils", true));
+    private final BooleanSetting sigRedstone = add(new BooleanSetting("Redstone", "Pistons, observers, repeaters, comparators...", true));
+    private final BooleanSetting sigLight = add(new BooleanSetting("Light Clusters", "Many lights in one chunk", true));
+    private final NumberSetting lightMin = add(new NumberSetting("Min Lights", "Lights needed before they count at all", 8, 3, 40, 1)).visibleWhen(sigLight::isOn);
+    private final BooleanSetting sigRotated = add(new BooleanSetting("Rotated Deepslate", "Sideways deepslate (placed with silk touch)", true));
+
+    private final NumberSetting fillAlpha = add(new NumberSetting("Fill Opacity", "", 30, 0, 120, 5));
+    private final BooleanSetting scoreColor = add(new BooleanSetting("Color By Score", "Yellow = weak, red = strong", true));
+    private final ColorSetting color = add(new ColorSetting("Color", "", 0xFFFF55FF)).visibleWhen(() -> !scoreColor.isOn());
+    private final BooleanSetting showBlocks = add(new BooleanSetting("Show Blocks", "Box every evidence block", true));
     private final BooleanSetting tracers = add(new BooleanSetting("Tracers", "Lines to flagged chunks", false));
-    private final ColorSetting color = add(new ColorSetting("Color", "", 0xFFFF55FF));
     private final BooleanSetting notify = add(new BooleanSetting("Notify", "Chat message for new hits", true));
     private final BooleanSetting logFile = add(new BooleanSetting("Log File", "Append to config/nyx/chunks.txt", true));
     private final NumberSetting chunksPerTick = add(new NumberSetting("Chunks/Tick", "Scan speed", 3, 1, 16, 1));
 
-    private static final Set<Block> LIGHTS = Set.of(
-            Blocks.TORCH, Blocks.WALL_TORCH, Blocks.SOUL_TORCH, Blocks.SOUL_WALL_TORCH,
-            Blocks.LANTERN, Blocks.SOUL_LANTERN, Blocks.GLOWSTONE, Blocks.SEA_LANTERN, Blocks.JACK_O_LANTERN,
-            Blocks.OCHRE_FROGLIGHT, Blocks.VERDANT_FROGLIGHT, Blocks.PEARLESCENT_FROGLIGHT,
-            Blocks.END_ROD, Blocks.REDSTONE_LAMP, Blocks.SHROOMLIGHT, Blocks.CAMPFIRE, Blocks.SOUL_CAMPFIRE);
+    private static final Set<Block> BASE = Set.of(Blocks.ENDER_CHEST, Blocks.BEACON, Blocks.RESPAWN_ANCHOR,
+            Blocks.ENCHANTING_TABLE, Blocks.LODESTONE);
+    private static final Set<Block> STORAGE = Set.of(Blocks.CHEST, Blocks.TRAPPED_CHEST, Blocks.BARREL, Blocks.HOPPER,
+            Blocks.CRAFTING_TABLE, Blocks.BREWING_STAND, Blocks.SMITHING_TABLE, Blocks.GRINDSTONE, Blocks.STONECUTTER, Blocks.CRAFTER);
+    private static final Set<Block> REDSTONE = Set.of(Blocks.PISTON, Blocks.STICKY_PISTON, Blocks.OBSERVER, Blocks.REPEATER,
+            Blocks.COMPARATOR, Blocks.DROPPER, Blocks.DAYLIGHT_DETECTOR, Blocks.TARGET);
+    private static final Set<Block> LIGHTS = Set.of(Blocks.TORCH, Blocks.WALL_TORCH, Blocks.LANTERN, Blocks.JACK_O_LANTERN,
+            Blocks.OCHRE_FROGLIGHT, Blocks.VERDANT_FROGLIGHT, Blocks.PEARLESCENT_FROGLIGHT, Blocks.END_ROD,
+            Blocks.REDSTONE_LAMP, Blocks.GLOWSTONE, Blocks.SHROOMLIGHT);
+    /** Blocks that only generate in structures which also generate chests / lights / redstone. */
+    private static final Set<Block> STRUCTURE = Set.of(Blocks.END_PORTAL_FRAME, Blocks.MOSSY_STONE_BRICKS, Blocks.CRACKED_STONE_BRICKS,
+            Blocks.INFESTED_STONE_BRICKS, Blocks.INFESTED_MOSSY_STONE_BRICKS, Blocks.MOSSY_COBBLESTONE, Blocks.SPAWNER,
+            Blocks.TRIAL_SPAWNER, Blocks.VAULT, Blocks.REINFORCED_DEEPSLATE, Blocks.SCULK_SHRIEKER, Blocks.PRISMARINE,
+            Blocks.DARK_PRISMARINE, Blocks.COBWEB, Blocks.TUFF_BRICKS, Blocks.CHISELED_TUFF, Blocks.SUSPICIOUS_GRAVEL);
 
     private static final class Hit {
-        int rotated, lights, score, minY = Integer.MAX_VALUE, maxY = Integer.MIN_VALUE;
+        final int[] count = new int[Sig.values().length];
+        int score, minY = Integer.MAX_VALUE, maxY = Integer.MIN_VALUE;
+        boolean structure;
         final List<BlockPos> blocks = new ArrayList<>();
+        final List<Sig> kinds = new ArrayList<>();
     }
 
     private final Long2ObjectOpenHashMap<Hit> hits = new Long2ObjectOpenHashMap<>();
     private final LongOpenHashSet announced = new LongOpenHashSet();
     private final LongArrayList queue = new LongArrayList();
-    private final Predicate<BlockState> anyIndicator = s -> isRotated(s) || isLight(s);
+    private final Predicate<BlockState> interesting = s -> classify(s) != null || STRUCTURE.contains(s.getBlock());
     private Object lastWorld;
 
     public ChunkFinder() {
-        super("ChunkFinder", "Flags chunks with player traces underground", Category.BASE);
+        super("ChunkFinder", "Flags chunks with real base evidence underground", Category.BASE);
     }
 
     @Override public String getSuffix() { return String.valueOf(hits.size()); }
     @Override protected void onEnable() { hits.clear(); queue.clear(); }
     @Override protected void onDisable() { hits.clear(); queue.clear(); }
 
-    private boolean isRotated(BlockState s) {
-        return rotated.isOn() && s.isOf(Blocks.DEEPSLATE) && s.get(Properties.AXIS) != Direction.Axis.Y;
+    private int threshold() {
+        return switch (sensitivity.get()) {
+            case "Low" -> 20;
+            case "High" -> 7;
+            case "Custom" -> minScore.getInt();
+            default -> 12;
+        };
     }
 
-    private boolean isLight(BlockState s) {
-        return lights.isOn() && LIGHTS.contains(s.getBlock());
+    private Sig classify(BlockState s) {
+        Block b = s.getBlock();
+        if (sigBase.isOn() && (BASE.contains(b) || b instanceof ShulkerBoxBlock)) return Sig.BASE;
+        if (sigStorage.isOn() && (STORAGE.contains(b) || b instanceof AbstractFurnaceBlock || b instanceof BedBlock || b instanceof AnvilBlock)) return Sig.STORAGE;
+        if (sigRedstone.isOn() && REDSTONE.contains(b)) return Sig.REDSTONE;
+        if (sigLight.isOn() && LIGHTS.contains(b)) return Sig.LIGHT;
+        if (sigRotated.isOn() && s.isOf(Blocks.DEEPSLATE) && s.get(Properties.AXIS) != Direction.Axis.Y) return Sig.ROTATED;
+        return null;
     }
 
     @Override
@@ -106,61 +150,120 @@ public class ChunkFinder extends Module {
             WorldChunk chunk = mc.world.getChunkManager().getWorldChunk(ChunkPos.getPackedX(key), ChunkPos.getPackedZ(key));
             if (chunk == null) { hits.remove(key); continue; }
             Hit h = scan(chunk);
-            if (h == null || h.score < minScore.getInt()) { hits.remove(key); continue; }
+            if (h == null || !flagged(h)) { hits.remove(key); continue; }
             hits.put(key, h);
             if (announced.add(key)) announce(chunk.getPos(), h);
         }
     }
 
+    private boolean flagged(Hit h) {
+        int base = h.count[Sig.BASE.ordinal()];
+        boolean structure = h.structure && ignoreStructures.isOn();
+        int storage = structure ? 0 : h.count[Sig.STORAGE.ordinal()];
+        int redstone = structure ? 0 : h.count[Sig.REDSTONE.ordinal()];
+        int lights = structure ? 0 : h.count[Sig.LIGHT.ordinal()];
+        int rotated = h.count[Sig.ROTATED.ordinal()];
+
+        int sLight = lights >= lightMin.getInt() ? Math.min(12, lights) : 0;
+        int sRot = rotated >= 3 ? Math.min(15, rotated) : 0;
+        int sStorage = Math.min(30, storage * 3);
+        int sRed = Math.min(16, redstone * 2);
+        int sBase = base * 6;
+        h.score = sBase + sStorage + sRed + sLight + sRot;
+        h.kinds.clear();
+        if (sBase > 0) h.kinds.add(Sig.BASE);
+        if (sStorage > 0) h.kinds.add(Sig.STORAGE);
+        if (sRed > 0) h.kinds.add(Sig.REDSTONE);
+        if (sLight > 0) h.kinds.add(Sig.LIGHT);
+        if (sRot > 0) h.kinds.add(Sig.ROTATED);
+        if (h.score < threshold()) return false;
+        return !requireTwo.isOn() || base > 0 || h.kinds.size() >= 2;
+    }
+
     private Hit scan(WorldChunk chunk) {
         boolean overworld = mc.world.getRegistryKey() == World.OVERWORLD;
-        int maxLightY = lightMaxY.getInt();
+        int underY = maxY.getInt();
         Hit h = null;
         ChunkSection[] sections = chunk.getSectionArray();
         int bx = chunk.getPos().getStartX(), bz = chunk.getPos().getStartZ();
         for (int i = 0; i < sections.length; i++) {
             ChunkSection sec = sections[i];
-            if (sec == null || sec.isEmpty() || !sec.hasAny(anyIndicator)) continue;
+            if (sec == null || sec.isEmpty() || !sec.hasAny(interesting)) continue;
             int by = mc.world.sectionIndexToCoord(i) << 4;
             for (int y = 0; y < 16; y++) {
                 int wy = by + y;
                 for (int z = 0; z < 16; z++)
                     for (int x = 0; x < 16; x++) {
                         BlockState s = sec.getBlockState(x, y, z);
-                        boolean r = isRotated(s);
-                        boolean l = !r && overworld && wy <= maxLightY && isLight(s);
-                        if (!r && !l) continue;
+                        if (STRUCTURE.contains(s.getBlock())) {
+                            if (h == null) h = new Hit();
+                            h.structure = true;
+                            continue;
+                        }
+                        Sig sig = classify(s);
+                        if (sig == null) continue;
+                        // everything except base blocks / rotated deepslate only counts underground (and lights only in the overworld)
+                        if ((sig == Sig.STORAGE || sig == Sig.REDSTONE || sig == Sig.LIGHT) && wy > underY) continue;
+                        if (sig == Sig.LIGHT && !overworld) continue;
                         if (h == null) h = new Hit();
-                        if (r) { h.rotated++; h.score += rotatedWeight.getInt(); }
-                        else { h.lights++; h.score += lightWeight.getInt(); }
+                        h.count[sig.ordinal()]++;
                         h.minY = Math.min(h.minY, wy);
                         h.maxY = Math.max(h.maxY, wy);
-                        if (h.blocks.size() < 128) h.blocks.add(new BlockPos(bx + x, wy, bz + z));
+                        if (h.blocks.size() < 160) h.blocks.add(new BlockPos(bx + x, wy, bz + z));
                     }
             }
         }
-        return h;
+        return h == null || h.minY == Integer.MAX_VALUE ? null : h;
+    }
+
+    private static String reasons(Hit h) {
+        StringBuilder sb = new StringBuilder();
+        for (Sig s : h.kinds) {
+            if (sb.length() > 0) sb.append(" · ");
+            int n = h.count[s.ordinal()];
+            sb.append(n).append(switch (s) {
+                case BASE -> " base"; case STORAGE -> " storage"; case REDSTONE -> " redstone";
+                case LIGHT -> " lights"; case ROTATED -> " rotated";
+            });
+        }
+        return sb.toString();
     }
 
     private void announce(ChunkPos cp, Hit h) {
         int x = cp.getCenterX(), z = cp.getCenterZ(), y = (h.minY + h.maxY) / 2;
-        String info = "score " + h.score + " (rotated " + h.rotated + ", lights " + h.lights + ")";
+        String info = "score " + h.score + " (" + reasons(h) + ")";
         if (notify.isOn()) ChatUtil.info("§dSus chunk§7 at §f" + x + " " + y + " " + z + "§7 – " + info);
         if (logFile.isOn()) FinderLog.append("chunks.txt", x, y, z, info);
     }
 
+    private int colorFor(Hit h) {
+        if (!scoreColor.isOn()) return color.get();
+        float t = Math.min(1f, (h.score - threshold()) / 30f);
+        return ColorUtil.blend(0xFFFFD84D, 0xFFFF3B5C, Math.max(0, t));
+    }
+
+    private static int blockColor(Sig s) {
+        return switch (s) {
+            case BASE -> 0xFFFF3B5C; case STORAGE -> 0xFFFFB347; case REDSTONE -> 0xFFFF6B3D;
+            case LIGHT -> 0xFFFFE680; case ROTATED -> 0xFF9AA4FF;
+        };
+    }
+
     public void render2D(DrawContext ctx, int sw, int sh) {
-        int c = color.get(), dim = ColorUtil.withAlpha(c, 140);
         for (var e : hits.long2ObjectEntrySet()) {
             Hit h = e.getValue();
+            int c = colorFor(h);
             int x0 = ChunkPos.getPackedX(e.getLongKey()) << 4, z0 = ChunkPos.getPackedZ(e.getLongKey()) << 4;
-            Projection.box3D(ctx, x0, h.minY, z0, x0 + 16, h.maxY + 1, z0 + 16, 1.5f, c);
-            Projection.label(ctx, "Sus " + h.score + "  R" + h.rotated + " L" + h.lights, x0 + 8, h.maxY + 1.5, z0 + 8, c);
-            if (showBlocks.isOn())
-                for (BlockPos p : h.blocks)
-                    Projection.box3D(ctx, p.getX(), p.getY(), p.getZ(), p.getX() + 1, p.getY() + 1, p.getZ() + 1, 1f, dim);
+            ChunkDraw.glowBox(ctx, x0, h.minY, z0, x0 + 16, h.maxY + 1, z0 + 16, c, fillAlpha.getInt());
+            Projection.label(ctx, "Sus " + h.score + "  " + reasons(h), x0 + 8, h.maxY + 1.6, z0 + 8, c);
+            if (showBlocks.isOn() && mc.player.squaredDistanceTo(x0 + 8, mc.player.getY(), z0 + 8) < 96 * 96)
+                for (BlockPos p : h.blocks) {
+                    Sig s = classify(mc.world.getBlockState(p));
+                    if (s == null) continue;
+                    Projection.box3D(ctx, p.getX(), p.getY(), p.getZ(), p.getX() + 1, p.getY() + 1, p.getZ() + 1, 1f, ColorUtil.withAlpha(blockColor(s), 170));
+                }
             if (tracers.isOn())
-                Projection.tracer(ctx, sw / 2.0, sh / 2.0, x0 + 8, (h.minY + h.maxY) / 2.0, z0 + 8, 1f, dim);
+                Projection.tracer(ctx, sw / 2.0, sh / 2.0, x0 + 8, (h.minY + h.maxY) / 2.0, z0 + 8, 1f, ColorUtil.withAlpha(c, 150));
         }
     }
 }

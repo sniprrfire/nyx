@@ -124,7 +124,7 @@ public class StashFinder extends Module {
         if (!render.isOn()) return;
         int c = color.get();
         for (Stash s : stashes.values()) {
-            Projection.box3D(ctx, s.minX, s.minY, s.minZ, s.maxX + 1, s.maxY + 1, s.maxZ + 1, 1.5f, c);
+            dev.nyx.util.ChunkDraw.glowBox(ctx, s.minX, s.minY, s.minZ, s.maxX + 1, s.maxY + 1, s.maxZ + 1, c, 35);
             double cx = (s.minX + s.maxX + 1) / 2.0, cz = (s.minZ + s.maxZ + 1) / 2.0;
             Projection.label(ctx, "Stash (" + s.count + ")", cx, s.maxY + 1.5, cz, c);
             if (tracers.isOn()) Projection.tracer(ctx, sw / 2.0, sh / 2.0, cx, (s.minY + s.maxY + 1) / 2.0, cz, 1f, ColorUtil.withAlpha(c, 200));

@@ -33,6 +33,26 @@ public abstract class ClientPlayNetworkHandlerMixin {
     private void nyx$blockEvent(net.minecraft.network.packet.s2c.play.BlockEventS2CPacket packet, CallbackInfo ci) {
         if (Nyx.modules() != null && Nyx.modules().get(dev.nyx.module.render.BlockEntityDebug.class).isEnabled())
             dev.nyx.module.render.BlockEntityDebug.onPacket(packet.getPos());
+        dev.nyx.module.render.ActivityFinder.onBlockEvent(packet.getPos());
+    }
+
+    // ActivityFinder: compare the old block with the new one BEFORE the update is applied (main-thread pass only)
+    @Inject(method = "onBlockUpdate", at = @At("HEAD"), require = 0)
+    private void nyx$blockUpdateHead(BlockUpdateS2CPacket packet, CallbackInfo ci) {
+        if (net.minecraft.client.MinecraftClient.getInstance().isOnThread())
+            dev.nyx.module.render.ActivityFinder.onBlockChange(packet.getPos(), packet.getState());
+    }
+
+    @Inject(method = "onChunkDeltaUpdate", at = @At("HEAD"), require = 0)
+    private void nyx$deltaUpdateHead(ChunkDeltaUpdateS2CPacket packet, CallbackInfo ci) {
+        if (net.minecraft.client.MinecraftClient.getInstance().isOnThread())
+            packet.visitUpdates(dev.nyx.module.render.ActivityFinder::onBlockChange);
+    }
+
+    /** SoundFinder: global world events (wither spawn 1023, dragon death 1028, end portal opened 1038). */
+    @Inject(method = "onWorldEvent", at = @At("TAIL"), require = 0)
+    private void nyx$worldEvent(net.minecraft.network.packet.s2c.play.WorldEventS2CPacket packet, CallbackInfo ci) {
+        dev.nyx.module.render.SoundFinder.onWorldEvent(packet.getEventId(), packet.getPos(), packet.isGlobal());
     }
 
     @Inject(method = "onBlockUpdate", at = @At("TAIL"))
@@ -61,6 +81,8 @@ public abstract class ClientPlayNetworkHandlerMixin {
     @Inject(method = "onPlaySound", at = @At("TAIL"), require = 0)
     private void nyx$sound(net.minecraft.network.packet.s2c.play.PlaySoundS2CPacket packet, CallbackInfo ci) {
         if (Nyx.modules() == null) return;
+        dev.nyx.module.render.SoundFinder.onSound(packet.getSound().value().id().getPath(), packet.getCategory(),
+                packet.getX(), packet.getY(), packet.getZ());
         dev.nyx.module.player.AutoFish af = Nyx.modules().get(dev.nyx.module.player.AutoFish.class);
         if (af == null || !af.isEnabled()) return;
         if (packet.getSound().value() == net.minecraft.sound.SoundEvents.ENTITY_FISHING_BOBBER_SPLASH)
@@ -85,5 +107,6 @@ public abstract class ClientPlayNetworkHandlerMixin {
         if (Nyx.modules() == null) return;
         dev.nyx.module.render.BreakIndicators bi = Nyx.modules().get(dev.nyx.module.render.BreakIndicators.class);
         if (bi != null && bi.isEnabled()) bi.onProgress(packet.getEntityId(), packet.getPos(), packet.getProgress());
+        dev.nyx.module.render.ActivityFinder.onBreaking(packet.getEntityId(), packet.getPos());
     }
 }

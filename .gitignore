@@ -1,0 +1,25 @@
+# Gradle / build output
+.gradle/
+build/
+out/
+run/
+*.args
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+bin/
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Key system secrets - NEVER commit these
+keygen/keys/
+keygen/issued_keys.csv
+keygen/last_key.txt
+keygen/revoked.txt

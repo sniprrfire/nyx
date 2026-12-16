@@ -50,9 +50,12 @@ public class InventoryCleaner extends Module {
     // duplicates
     private final BooleanSetting dupes = add(new BooleanSetting("Drop Duplicates", "Keep a few stacks of each item, drop the rest", false));
     private final NumberSetting keep = add(new NumberSetting("Keep Stacks", "How many stacks (or single items like soup) of each item to keep", 1, 0, 9, 1)).visibleWhen(dupes::isOn);
-    private final ModeSetting dupeScope = add(new ModeSetting("Duplicates Of", "Which items count", "Unstackables",
-            "Unstackables", "Stackables", "All Items")).visibleWhen(dupes::isOn);
-    private final BooleanSetting protectGear = add(new BooleanSetting("Protect Gear", "Never drop tools, weapons, armor, totems, shulkers, crystals, pearls...", true)).visibleWhen(dupes::isOn);
+    private final BooleanSetting dupeBlocks = add(new BooleanSetting("Dupe Blocks", "Extra stacks of the same block", true)).visibleWhen(dupes::isOn);
+    private final BooleanSetting dupePotions = add(new BooleanSetting("Dupe Potions", "Extra potions of the SAME kind (Healing II and Swiftness are different)", true)).visibleWhen(dupes::isOn);
+    private final BooleanSetting dupeGear = add(new BooleanSetting("Dupe Tools & Gear", "Extra pickaxes, axes, swords, armor pieces... keeps the best one(s)", true)).visibleWhen(dupes::isOn);
+    private final BooleanSetting dupeItems = add(new BooleanSetting("Dupe Other Items", "Everything else (food, soups, materials...)", true)).visibleWhen(dupes::isOn);
+    private final BooleanSetting dupeHotbar = add(new BooleanSetting("Include Hotbar", "Also drop duplicates sitting in your hotbar (never the item in your hand)", true)).visibleWhen(dupes::isOn);
+    private final BooleanSetting protectValuables = add(new BooleanSetting("Protect Valuables", "Never drop totems, gapples, crystals, pearls, XP bottles, elytras, fireworks, obsidian as duplicates", true)).visibleWhen(dupes::isOn);
     private final BooleanSetting keepFullest = add(new BooleanSetting("Keep Fullest", "Keep the biggest stacks, drop the small ones first", true)).visibleWhen(dupes::isOn);
 
     // worse gear (same rating as AutoArmor: armor, toughness, enchantments, durability)
@@ -97,8 +100,8 @@ public class InventoryCleaner extends Module {
         var inv = mc.player.getInventory();
         boolean[] drop = new boolean[36];
         for (int i = 0; i < 36; i++) drop[i] = isJunk(inv.getStack(i));
-        if (dupes.isOn()) markDuplicates(drop);
-        for (int i = 0; i < 9; i++) if (!hotbar.isOn()) drop[i] = false; // junk / dupes respect the Hotbar setting
+        for (int i = 0; i < 9; i++) if (!hotbar.isOn()) drop[i] = false; // junk respects the Hotbar setting
+        if (dupes.isOn()) markDuplicates(drop);                           // duplicates have their own "Include Hotbar"
         markWorseGear(drop); // worse gear can also go from the hotbar (never the item in your hand)
         for (int i = 0; i < 36; i++) {
             ItemStack s = inv.getStack(i);
@@ -122,29 +125,85 @@ public class InventoryCleaner extends Module {
     }
 
     /** Keeps the first / fullest N stacks of every item; marks the others. Hotbar stacks count as kept first. */
+    /**
+     * Groups "the same thing" and keeps the best N of each group:
+     *   blocks / items  -> same item, fullest stacks kept
+     *   potions         -> same item AND same effects
+     *   tools & gear    -> same kind (pickaxe, sword, helmet, bow...), best-rated kept (enchants, material, durability)
+     */
     private void markDuplicates(boolean[] drop) {
         var inv = mc.player.getInventory();
-        Map<Item, java.util.List<Integer>> slots = new HashMap<>();
+        var aa = dev.nyx.Nyx.modules().get(dev.nyx.module.combat.AutoArmor.class);
+        var pref = aa != null ? aa.preference() : dev.nyx.util.GearScore.Prefer.PROTECTION;
+        Map<String, java.util.List<Integer>> groups = new HashMap<>();
+        Map<String, Boolean> gearGroup = new HashMap<>();
         for (int i = 0; i < 36; i++) {
             ItemStack s = inv.getStack(i);
-            if (s.isEmpty() || drop[i] || !countsAsDupe(s)) continue;
-            slots.computeIfAbsent(s.getItem(), k -> new java.util.ArrayList<>()).add(i);
+            if (s.isEmpty() || drop[i]) continue;
+            if (protectValuables.isOn() && PROTECTED.contains(s.getItem())) continue;
+            String key = dupeKey(s);
+            if (key == null) continue;
+            groups.computeIfAbsent(key, x -> new java.util.ArrayList<>()).add(i);
+            gearGroup.put(key, key.startsWith("gear:"));
         }
         int k = keep.getInt();
-        for (var list : slots.values()) {
+        for (var en : groups.entrySet()) {
+            var list = en.getValue();
             if (list.size() <= k) continue;
-            // order = what to keep first: hotbar (if not cleaned) first, then fullest stacks / first found
+            boolean gear = gearGroup.get(en.getKey());
             list.sort((a, b) -> {
-                boolean ha = a < 9 && !hotbar.isOn(), hb = b < 9 && !hotbar.isOn();
+                // hotbar items are kept first when the hotbar isn't being cleaned
+                boolean ha = a < 9 && !dupeHotbar.isOn(), hb = b < 9 && !dupeHotbar.isOn();
                 if (ha != hb) return ha ? -1 : 1;
-                if (keepFullest.isOn()) {
+                // the item in your hand is always kept
+                boolean ma = inv.getStack(a) == mc.player.getMainHandStack(), mb = inv.getStack(b) == mc.player.getMainHandStack();
+                if (ma != mb) return ma ? -1 : 1;
+                if (gear) {
+                    int c = Double.compare(gearScore(inv.getStack(b), pref), gearScore(inv.getStack(a), pref));
+                    if (c != 0) return c;
+                } else if (keepFullest.isOn()) {
                     int c = Integer.compare(inv.getStack(b).getCount(), inv.getStack(a).getCount());
                     if (c != 0) return c;
                 }
                 return Integer.compare(a, b);
             });
-            for (int j = k; j < list.size(); j++) drop[list.get(j)] = true;
+            for (int j = k; j < list.size(); j++) {
+                int slot = list.get(j);
+                if (slot < 9 && !dupeHotbar.isOn()) continue;
+                drop[slot] = true;
+            }
         }
+    }
+
+    /** What counts as "the same" for duplicates, or null if this kind is switched off. */
+    private String dupeKey(ItemStack s) {
+        String id = net.minecraft.registry.Registries.ITEM.getId(s.getItem()).toString();
+        // tools & gear by kind
+        String tool = dev.nyx.util.GearScore.toolType(s);
+        if (tool != null) return dupeGear.isOn() ? "gear:" + tool + (dev.nyx.util.GearScore.silk(s) ? ":silk" : "") : null;
+        if (dev.nyx.util.GearScore.isSword(s)) return dupeGear.isOn() ? "gear:sword" : null;
+        var slot = dev.nyx.util.GearScore.armorSlot(s);
+        if (slot != null) return dupeGear.isOn() ? "gear:armor:" + slot.name() : null;
+        String other = dev.nyx.util.GearScore.otherType(s);
+        if (other != null) return dupeGear.isOn() ? "gear:" + other : null;
+        // potions by effects
+        var pc = s.get(net.minecraft.component.DataComponentTypes.POTION_CONTENTS);
+        if (pc != null) {
+            if (!dupePotions.isOn()) return null;
+            StringBuilder sb = new StringBuilder("potion:").append(id);
+            for (var e : pc.getEffects()) sb.append('|').append(e.getEffectType().getIdAsString()).append(':').append(e.getAmplifier());
+            return sb.toString();
+        }
+        if (s.getItem() instanceof BlockItem) return dupeBlocks.isOn() ? "block:" + id : null;
+        return dupeItems.isOn() ? "item:" + id : null;
+    }
+
+    private static double gearScore(ItemStack s, dev.nyx.util.GearScore.Prefer pref) {
+        double v = dev.nyx.util.GearScore.tool(s, 10);
+        if (v < 0) v = dev.nyx.util.GearScore.sword(s, 10);
+        if (v < 0) v = dev.nyx.util.GearScore.armor(s, pref, 10);
+        if (v < 0) v = dev.nyx.util.GearScore.other(s, 10);
+        return v;
     }
 
     private void markWorseGear(boolean[] drop) {
@@ -208,20 +267,6 @@ public class InventoryCleaner extends Module {
         }
     }
 
-    private boolean countsAsDupe(ItemStack s) {
-        if (protectGear.isOn() && isGear(s)) return false;
-        boolean stackable = s.getMaxCount() > 1;
-        return switch (dupeScope.get()) {
-            case "Unstackables" -> !stackable;
-            case "Stackables" -> stackable;
-            default -> true;
-        };
-    }
-
-    private static boolean isGear(ItemStack s) {
-        if (s.isDamageable() || PROTECTED.contains(s.getItem())) return true; // tools, weapons, armor, elytra, shields...
-        return s.getItem() instanceof BlockItem bi && bi.getBlock() instanceof ShulkerBoxBlock;
-    }
 
     private static final Set<String> FLOWERS = Set.of("dandelion", "poppy", "blue_orchid", "allium", "azure_bluet", "red_tulip",
             "orange_tulip", "white_tulip", "pink_tulip", "oxeye_daisy", "cornflower", "lily_of_the_valley", "sunflower", "lilac",

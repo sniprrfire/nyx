@@ -33,8 +33,9 @@ public class NewChunks extends Module {
     private final ColorSetting newColor = add(new ColorSetting("New Color", "", 0xFFFF4444)).visibleWhen(showNew::isOn);
     private final BooleanSetting showOld = add(new BooleanSetting("Show Old", "", true));
     private final ColorSetting oldColor = add(new ColorSetting("Old Color", "", 0xFF44FF66)).visibleWhen(showOld::isOn);
-    private final ModeSetting heightMode = add(new ModeSetting("Height", "Where the squares are drawn", "Feet", "Feet", "Fixed"));
-    private final NumberSetting fixedY = add(new NumberSetting("Fixed Y", "", 63, -64, 320, 1)).visibleWhen(() -> heightMode.is("Fixed"));
+    private final ModeSetting style = add(new ModeSetting("Style", "", "Both", "Both", "Fill", "Outline"));
+    private final NumberSetting fillAlpha = add(new NumberSetting("Fill Opacity", "", 45, 5, 150, 5)).visibleWhen(() -> !style.is("Outline"));
+    private final BooleanSetting merge = add(new BooleanSetting("Merge Areas", "Only outline the border of groups of chunks (cleaner)", true));
     private final NumberSetting renderDist = add(new NumberSetting("Render Chunks", "Max chunk distance drawn", 16, 4, 64, 1));
 
     private final LongOpenHashSet newChunks = new LongOpenHashSet();
@@ -89,24 +90,30 @@ public class NewChunks extends Module {
         return false;
     }
 
+    /** Squares are always at ground level (sea level of the dimension), never at your feet. */
     public void render2D(DrawContext ctx) {
-        double y = heightMode.is("Fixed") ? fixedY.get() : Math.floor(mc.player.getY()) + 0.05;
+        double y = dev.nyx.util.ChunkDraw.groundY();
         int pcx = mc.player.getChunkPos().x, pcz = mc.player.getChunkPos().z, max = renderDist.getInt();
-        if (showNew.isOn()) draw(ctx, newChunks, y, pcx, pcz, max, newColor.get());
         if (showOld.isOn()) draw(ctx, oldChunks, y, pcx, pcz, max, oldColor.get());
+        if (showNew.isOn()) draw(ctx, newChunks, y + 0.01, pcx, pcz, max, newColor.get());
     }
 
-    private static void draw(DrawContext ctx, LongOpenHashSet set, double y, int pcx, int pcz, int max, int color) {
+    private void draw(DrawContext ctx, LongOpenHashSet set, double y, int pcx, int pcz, int max, int color) {
+        boolean fill = !style.is("Outline"), outline = !style.is("Fill");
         var it = set.iterator();
         while (it.hasNext()) {
             long k = it.nextLong();
             int cx = ChunkPos.getPackedX(k), cz = ChunkPos.getPackedZ(k);
             if (Math.abs(cx - pcx) > max || Math.abs(cz - pcz) > max) continue;
-            double x0 = (cx << 4) + 0.5, z0 = (cz << 4) + 0.5, x1 = x0 + 15, z1 = z0 + 15; // inset so neighbours don't overlap
-            Projection.line3D(ctx, x0, y, z0, x1, y, z0, 1f, color);
-            Projection.line3D(ctx, x1, y, z0, x1, y, z1, 1f, color);
-            Projection.line3D(ctx, x1, y, z1, x0, y, z1, 1f, color);
-            Projection.line3D(ctx, x0, y, z1, x0, y, z0, 1f, color);
+            int edges = 15;
+            if (merge.isOn()) {
+                if (set.contains(ChunkPos.toLong(cx, cz - 1))) edges &= ~1;
+                if (set.contains(ChunkPos.toLong(cx + 1, cz))) edges &= ~2;
+                if (set.contains(ChunkPos.toLong(cx, cz + 1))) edges &= ~4;
+                if (set.contains(ChunkPos.toLong(cx - 1, cz))) edges &= ~8;
+            }
+            float fade = dev.nyx.util.ChunkDraw.fade(cx, cz, max);
+            dev.nyx.util.ChunkDraw.square(ctx, cx, cz, y, color, fillAlpha.getInt(), fill, outline, edges, fade);
         }
     }
 }

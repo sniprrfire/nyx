@@ -8,7 +8,7 @@
 ![Fabric](https://img.shields.io/badge/Loader-Fabric-DBD0B4?style=flat-square)
 ![Java](https://img.shields.io/badge/Java-21-ED8B00?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
-![Version](https://img.shields.io/badge/Version-1.20.1-8A63FF?style=flat-square)
+![Version](https://img.shields.io/badge/Version-1.21.0-8A63FF?style=flat-square)
 
 </div>
 
@@ -33,7 +33,7 @@
 | **Movement** (29) | Sprint, ToggleSneak, Flight, ElytraFly, Step, Scaffold, NoSlow, Jesus |
 | **Player** (21) | InventoryCleaner (junk, duplicates, worse gear), AutoTool, AutoEat, ChestStealer, ChatTimestamps, AutoReconnect |
 | **World** (8) | AutoFarm, AutoMine, Nuker, LiquidFiller |
-| **Base Finder** (7) | RegionMap, NewChunks, ChunkFinder, StashFinder, TunnelFinder, LogoutSpots, BlockESP |
+| **Base Finder** (9) | ActivityFinder, SoundFinder, ChunkFinder, NewChunks, StashFinder, TunnelFinder, RegionMap, LogoutSpots, BlockESP |
 | **Client** (6) | ClickGUI, HUD, Notifications, HUDEditor, ServerGuard, MainMenu |
 
 The full list, with every setting explained, is in **[docs/GUIDE.md](docs/GUIDE.md)**.
@@ -138,6 +138,11 @@ Other hooks: `onFrame`, `onHud`, `onWorldOverlay`, `onPreAttack`.
 ## 🤝 Contributing
 
 Pull requests are welcome. Please keep new modules original (don't paste code from other clients), give every setting a short description, and add the module's risk rating in `guard/Risk.java` if it isn't obvious from its category.
+
+## 🙌 Credits
+
+- **[sniprrfire](https://github.com/sniprrfire)**: creator and maintainer
+- **Claude** (Anthropic): contributor, helped build features, the GUI and the docs
 
 ## 📜 License
 
